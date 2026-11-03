@@ -172,6 +172,7 @@ def plot_spectra(image, ax=None, labels=None, plot_blackbody=False,redshift_re=N
                 else:
                     ax.errorbar(MC_spec[i].freq*frequency_unit, MC_spec[i].lum[j]*lum_unit,yerr=MC_spec[i].lum_err[j]*lum_unit, label=MC_labels[i] if MC_labels is not None else  f"MC $\\sum_i$ ",marker='s',markersize=4)
                     #ax.axvline(x=MC_spec[i].freq[np.argmax(MC_spec[i].lum[j])]*frequency_unit, color='r', linestyle='--', label='MC Peak nu = {0:.2e} eV'.format(MC_spec[i].freq[np.argmax(MC_spec[i].lum[j])]*frequency_unit))
+                print("MC lum: ",MC_spec[i].lum[j]*lum_unit)
                 print("MC error: ",MC_spec[i].lum_err[j]*lum_unit)
     
             

@@ -151,6 +151,9 @@ class Photons:
         self.metric_params = phlist.get('metric_params', {})
         # The frame the wavevector and the Stokes parameters are both measured in.
         self.frame = phlist.get('frame')
+        # The spatial basis of k1,k2,k3: 'cartesian' when the writer has already rotated
+        # the local legs onto the global ones, None for older files on the local legs.
+        self.basis = phlist.get('basis')
         # How to interpret this list: relativistic?, spatial basis, wavevector convention
         self.props = coord_properties(self.coord)
         self.relativistic = self.props['relativistic']
@@ -324,6 +327,14 @@ def read_list(filename, data=True, header=True):
             phlist['frame'] = raw_data_ascii[current_index:end_of_line_index].split(' ')[0]
             current_index = end_of_line_index + 1
 
+        # absent means the local orthonormal legs, 'cartesian' the global ones
+        phlist['basis'] = None
+        if raw_data_ascii.startswith("basis=", current_index):
+            current_index += len("basis=")
+            end_of_line_index = raw_data_ascii.find('\n', current_index)
+            phlist['basis'] = raw_data_ascii[current_index:end_of_line_index].split(' ')[0]
+            current_index = end_of_line_index + 1
+
     if data:
         npars = phlist['npars']
         length = phlist['length']
@@ -471,6 +482,14 @@ def read_list_generator(filename, chunk_size=None):
         end_of_line_index = raw_data_ascii.find('\n', current_index)
         phlist['frame'] = raw_data_ascii[current_index:end_of_line_index].split(' ')[0]
         current_index = end_of_line_index + 1
+
+    # absent means the local orthonormal legs, 'cartesian' the global ones
+    phlist['basis'] = None
+    if raw_data_ascii.startswith("basis=", current_index):
+        current_index += len("basis=")
+        end_of_line_index = raw_data_ascii.find('\n', current_index)
+        phlist['basis'] = raw_data_ascii[current_index:end_of_line_index].split(' ')[0]
+        current_index = end_of_line_index + 1
     
     # Yield header first
     yield {'header': phlist, 'chunk': None, 'remaining': None, 'length': None, 'done': False}
@@ -540,6 +559,8 @@ def write_list(filename, phlist, header=True, length=None):
                               + ",".join(f"{k}={v!r}" for k, v in mpars.items()) + "\n")
             if phlist.get('frame') is not None:
                 outfile.write("frame="+phlist['frame']+"\n")
+            if phlist.get('basis') is not None:
+                outfile.write("basis="+phlist['basis']+"\n")
 
     # Append binary data using numpy's tobytes() - faster than struct.pack
     with open(filename, 'ab') as outfile:
@@ -1555,6 +1576,10 @@ def unit_direction_cartesian(photons):
     """
     props = photons.props
     k1, k2, k3 = photons.k1, photons.k2, photons.k3
+
+    if getattr(photons, 'basis', None) == 'cartesian':
+        norm = np.sqrt(k1*k1 + k2*k2 + k3*k3)
+        return k1/norm, k2/norm, k3/norm
 
     if props['geometry'] == 'spherical':
         cth = np.cos(photons.x2)
