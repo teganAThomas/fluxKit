@@ -88,7 +88,7 @@ def plot_spec_ratio(image, ax=None, labels=None, plot_blackbody=False, temperatu
 
 
 
-def plot_spectra(image, ax=None, labels=None, plot_blackbody=False,redshift_re=None, temperature=None,area=None, MC_spec=None, MC_spec_args={}, MC_labels=None,freq_units='eV',lum_units='erg'):
+def plot_spectra(image, ax=None, labels=None, plot_blackbody=False,redshift_re=None, temperature=None,area=None, MC_spec=None, MC_spec_args={}, MC_labels=None,freq_units='eV',lum_units='erg',Ilow=False,Ihigh=False):
     '''Plot the spectra from one or multiple Image objects. Optionally also plot a blackbody spectrum and/or Monte Carlo spectra with error bars.
     
     Inputs:
@@ -112,6 +112,9 @@ def plot_spectra(image, ax=None, labels=None, plot_blackbody=False,redshift_re=N
     
     if labels is not None and len(labels) != len(image):
         raise ValueError(f"labels must have same length as image list ({len(labels)} != {len(image)})")
+
+    if ax is None:
+        ax = plt.gca()
     
     #establish Hz as the normal frequency baseline and just apply a frequency_unit throughout
     if freq_units == 'eV':
@@ -128,18 +131,28 @@ def plot_spectra(image, ax=None, labels=None, plot_blackbody=False,redshift_re=N
         lum_unit =1
         ax.set_label('erg')
 
+    # Always plot regular I_nu; additionally plot I_low / I_high when requested
+    intensity_variants = [(False, False, '')]
+    if Ilow:
+        intensity_variants.append((True, False, '_low'))
+    if Ihigh:
+        intensity_variants.append((False, True, '_high'))
+
     for i in range(len(image)):
         frequencies = image[i].frequencies
-        L,L_err = image[i].get_luminosity()
-        if (ax is None) and i==0:
-             ax = plt.gca()
-        #print(L*frequencies*lum_unit,L_err*frequencies*lum_unit)
-        #print(frequencies[L_err==0.0]*frequency_unit)
-        if(np.count_nonzero(L_err)>0):
-            ax.errorbar(frequencies*frequency_unit, L*frequencies*lum_unit,yerr=L_err*frequencies*lum_unit, label=labels[i] if labels is not None else 'Blacklight {0}'.format(i),marker='.',markersize=4)
-        else:
-            ax.plot(frequencies*frequency_unit, L*frequencies*lum_unit, label=labels[i] if labels is not None else 'Blacklight {0}'.format(i),marker='.',markersize=4)
-        print("blacklight errors: ",L_err*frequencies*lum_unit)
+        base_label = labels[i] if labels is not None else 'Blacklight {0}'.format(i)
+        for use_low, use_high, suffix in intensity_variants:
+            L_var,L_err = image[i].get_luminosity(Ilow=use_low, Ihigh=use_high)
+            label = base_label + suffix
+            #print(L*frequencies*lum_unit,L_err*frequencies*lum_unit)
+            #print(frequencies[L_err==0.0]*frequency_unit)
+            if(suffix == '' and np.count_nonzero(L_err)>0):
+                ax.errorbar(frequencies*frequency_unit, L_var*frequencies*lum_unit,yerr=L_err*frequencies*lum_unit, label=label,marker='.',markersize=4)
+            else:
+                ax.plot(frequencies*frequency_unit, L_var*frequencies*lum_unit, label=label,marker='.',markersize=4)
+            if suffix == '':
+                print("blacklight errors ({0}): ".format(label),L_err*frequencies*lum_unit)
+                L = L_var  # regular I_nu luminosity, used below for cum lum / blackbody fit
             #ax.axvline(x=frequencies[np.argmax(L*frequencies*lum_unit)]*frequency_unit, color='b', linestyle='--', label='Blacklight Peak nu = {0:.2e} eV'.format(frequencies[np.argmax(L*frequencies*lum_unit)]*frequency_unit))
     print("blacklight cum lum: ",integrate_luminosity(L*lum_unit,frequencies))
         

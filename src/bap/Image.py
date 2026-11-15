@@ -160,6 +160,26 @@ class Image:
             I[0] = np.zeros(np.array(self.get_I(level)[0]).shape)
             return I
     
+    def _get_band_image(self, image_name, level=0):
+        '''Get a two-band intensity image (I_low or I_high) as a dict keyed by level,
+        with the same shape as get_I() (nfreq, ny, nx for the root level).'''
+        I = {}
+        for l in range(0, level + 1):
+            band = np.asarray(self.get_Alternate_Image(image_name, level=l))
+            # Single-frequency files are written without a frequency axis; add it back to match get_I
+            if band.ndim == (2 if l == 0 else 3):
+                band = band[None, ...]
+            I[l] = band
+        return I
+
+    def get_I_low(self, level=0):
+        '''Get the low-band intensity image, shaped like get_I().'''
+        return self._get_band_image('I_low', level)
+
+    def get_I_high(self, level=0):
+        '''Get the high-band intensity image, shaped like get_I().'''
+        return self._get_band_image('I_high', level)
+
     def get_Alternate_Image(self, image_name, level=0):
         '''Get an alternate image (eg. optical depth)'''
         try:
@@ -179,7 +199,7 @@ class Image:
         except Exception as e:
             raise RuntimeError(f"{image_name} level {level} not found. Error: {e}")
     
-    def get_flux(self):
+    def get_flux(self,Ilow=False,Ihigh=False):
         '''Calculate the spatially-averaged flux from the image.
         
         Inputs: 
@@ -303,9 +323,18 @@ class Image:
                 self.block_locs = original_block_locs
 
         else:
-            image = self.get_I()[0]
-            error = self.get_sigmaI()[0]
-            image_width = 2 * np.arctan(0.5 * self.width_rg / self.distance)
+            if(Ilow):
+                image = self.get_I_low()[0]
+                error = np.zeros_like(image)  # no errors for the low band
+                image_width = 2 * np.arctan(0.5 * self.width_rg / self.distance)
+            elif(Ihigh):
+                image = self.get_I_high()[0]
+                error = np.zeros_like(image)  # no errors for the high band
+                image_width = 2 * np.arctan(0.5 * self.width_rg / self.distance)
+            else:
+                image = self.get_I()[0]
+                error = self.get_sigmaI()[0]
+                image_width = 2 * np.arctan(0.5 * self.width_rg / self.distance)
 
             flux = np.array([])
             flux_err = np.array([])
@@ -320,7 +349,7 @@ class Image:
 
         return flux,flux_err
 
-    def get_luminosity(self):
+    def get_luminosity(self,Ilow=False,Ihigh=False):
         '''Calculate the luminosity from the flux and distance.
 
         Inputs: 
@@ -328,7 +357,7 @@ class Image:
         Outputs:
         - luminosity in erg/s/Hz
         '''
-        flux,flux_err = self.get_flux()
+        flux,flux_err = self.get_flux(Ilow=Ilow, Ihigh=Ihigh)
         rg = self.gg_msun * self.mass_msun / (self.c ** 2)
         luminosity = 2*((rg*self.distance)**2)*flux
         return luminosity,2*((rg*self.distance)**2)*flux_err
