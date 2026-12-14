@@ -38,6 +38,7 @@ class MCSpec:
                 nfreq,emin,emax = self.read_inputFile(inputFile[0])
             
             specFile = glob.glob(os.path.join(directory,'*.spec'))
+            print('specFile',specFile)
             if len(specFile) > 0:
                 specFile = specFile[0]
             else:
@@ -60,26 +61,26 @@ class MCSpec:
                 specFile = os.path.join(outPath,listName+".spec")
                 txtFile = os.path.join(outPath,listName+".txt")
             
-            if (not os.path.isfile(outfile) or overwrite or not os.path.isfile(specFile)) and specName == None and (not os.path.isfile(specFile) or overwrite):
+            if (not os.path.isfile(outfile) or overwrite) and specName == None and not os.path.isfile(specFile):
                 if nout == 1:
                     listArgs = {'basename': os.path.join(directory,listName), 'nproc': nproc, 'start': 0, 'end': 0, 'skip': True,'multi_out': False, 'outfile': outfile, 'skip': False, 'rm': False}
                 else:
                     listArgs = {'basename': os.path.join(directory,listName), 'nproc': nproc, 'start': 0, 'end': nout-1, 'skip': True,'multi_out': False, 'outfile': outfile, 'skip': False, 'rm': False}
                 joinlists.main(**listArgs)
             
-            if (not os.path.isfile(specFile) or overwrite or not os.path.isfile(specFile)) and specName == None:
+            if (overwrite or not os.path.isfile(specFile)) and specName == None:
                 #go from list file to spec file
                 specArgs = {'infile':outfile,'nx':nfreq,'xmin':emin,'xmax':emax,'nmu':1,'mumin':0,'mumax':1,'phimin':0,'phimax':2*np.pi,'anglebin':'cartesian','xaxis':'ev','linearx':False,'calclum':True,'screen':screen,'outfile':None,'yerror':True,'tetrad':False,'spin':0.0}
                 make_spectrum.main(**specArgs)
             elif specName is not None:
                 specFile = specName
-            
             spectrum = athenamc.read_spectrum(specFile)
             self.nmu = spectrum['nmu']
             xfaces = spectrum['xfaces']
             x = 0.5*(xfaces[1:] + xfaces[:-1])
             nu = athenamc.get_frequency(spectrum['units'], xfaces)
             intensity = spectrum['intensity']
+            print('intensity',intensity)
             errors = spectrum['errors']
 
 
