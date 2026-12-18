@@ -40,125 +40,90 @@ class Image:
             self.error = False
         
 
-        self.adaptive_num_levels = self.file['adaptive_num_levels'][0]
+        self.adaptive_num_levels = int(self.file['adaptive_num_levels'][0])
         
         if self.adaptive_num_levels > 0:
             self.adaptive_num_blocks = {}
             self.block_locs = {}
-            self.adaptive_num_blocks[0] = self.file['adaptive_num_blocks'][0]
+            self.adaptive_num_blocks[0] = int(self.file['adaptive_num_blocks'][0])
             
             for level in range(1, self.adaptive_num_levels + 1):
-                self.adaptive_num_blocks[level] = self.file['adaptive_num_blocks'][level]
+                self.adaptive_num_blocks[level] = int(self.file['adaptive_num_blocks'][level])
                 self.block_locs[level] = self.file['adaptive_block_locs_{0}'.format(level)][:]
         self.image = None
         
+    def _read_with_freq_axis(self, key, level):
+        '''Read an image array, adding the frequency axis that Blacklight omits for
+        single-frequency outputs. Root images become (nfreq, ny, nx); adaptive images
+        become (nfreq, nblocks, block_res, block_res).'''
+        arr = self.file[key][:]
+        full_ndim = 3 if level == 0 else 4
+        if arr.ndim == full_ndim - 1:
+            arr = arr[None, ...]
+        return arr
+
+    def _check_level(self, level):
+        if level < 0 or level > self.adaptive_num_levels:
+            raise ValueError(f'level must be between 0 and {self.adaptive_num_levels}, got {level}')
         
     def load_image(self):
-        '''Load the stokes parameters from the .npz file and store them in a dictionary.'''
+        '''Load the stokes parameters (and sigma_I) from the .npz file into a dictionary keyed by
+        level. Each entry has shape (5, nfreq, ...) with components I, Q, U, V, sigma_I; missing
+        components are filled with NaN.'''
         if self.image is not None:
             return self.image
         self.image = {}
-        if self.adaptive_num_levels > 0:
-            for level in range(1, self.adaptive_num_levels + 1):
-                if self.polarization:
-                    key_i = 'adaptive_I_nu_{0}'.format(level)
-                    key_q = 'adaptive_Q_nu_{0}'.format(level)
-                    key_u = 'adaptive_U_nu_{0}'.format(level)
-                    key_v = 'adaptive_V_nu_{0}'.format(level)
-                    i_nu = self.file[key_i][:]
-                    q_nu = self.file[key_q][:]
-                    u_nu = self.file[key_u][:]
-                    v_nu = self.file[key_v][:]
-                    self.image[level] = np.vstack((i_nu[None,:,:,:], q_nu[None,:,:,:], u_nu[None,:,:,:], v_nu[None,:,:,:]))
-                else:
-                    key_i = 'adaptive_I_nu_{0}'.format(level)
-                    i_nu = self.file[key_i][:]
-                    q_nu = np.zeros(i_nu.shape)*np.nan
-                    u_nu = np.zeros(i_nu.shape)*np.nan
-                    v_nu = np.zeros(i_nu.shape)*np.nan
-                    self.image[level] = np.vstack((i_nu[None,:,:,:], q_nu[None,:,:,:], u_nu[None,:,:,:], v_nu[None,:,:,:]))
-        
-        if self.polarization:
-                i_nu = self.file['I_nu'][:]
-                q_nu = self.file['Q_nu'][:]
-                u_nu = self.file['U_nu'][:]
-                v_nu = self.file['V_nu'][:]
-                if self.error:
-                    sigma_I = self.file['sigma_I'][:]
-                else:
-                    sigma_I = np.zeros(i_nu.shape)*np.nan
-                self.image[0] = np.vstack((i_nu[None,:,:], q_nu[None,:,:], u_nu[None,:,:], v_nu[None,:,:],sigma_I[None,:,:]))
-        else:
-                i_nu = self.file['I_nu'][:]
-                q_nu = np.zeros(i_nu.shape)*np.nan
-                u_nu = np.zeros(i_nu.shape)*np.nan
-                v_nu = np.zeros(i_nu.shape)*np.nan
-                if self.error:
-                    sigma_I = self.file['sigma_I'][:]
-                else:
-                    sigma_I = np.zeros(i_nu.shape)*np.nan
-                self.image[0] = np.vstack((i_nu[None,:,:], q_nu[None,:,:], u_nu[None,:,:], v_nu[None,:,:],sigma_I[None,:,:]))
-                #print("in this loop",self.image[0])
-        
-                
+        for level in range(0, self.adaptive_num_levels + 1):
+            prefix = '' if level == 0 else 'adaptive_'
+            suffix = '' if level == 0 else '_{0}'.format(level)
+            i_nu = self._read_with_freq_axis(prefix + 'I_nu' + suffix, level)
+            nan_image = np.full(i_nu.shape, np.nan)
+            if self.polarization:
+                q_nu = self._read_with_freq_axis(prefix + 'Q_nu' + suffix, level)
+                u_nu = self._read_with_freq_axis(prefix + 'U_nu' + suffix, level)
+                v_nu = self._read_with_freq_axis(prefix + 'V_nu' + suffix, level)
+            else:
+                q_nu = u_nu = v_nu = nan_image
+            # Blacklight only writes sigma_I for the root image
+            if self.error and level == 0:
+                sigma_I = self._read_with_freq_axis('sigma_I', level)
+            else:
+                sigma_I = nan_image
+            self.image[level] = np.stack((i_nu, q_nu, u_nu, v_nu, sigma_I))
+        return self.image
+
+    def _get_component(self, component, level):
+        self._check_level(level)
+        self.load_image()
+        return {l: self.image[l][component] for l in range(0, level + 1)}
     
     def get_I(self, level=0):
-        '''Get the intensity image for a given level. If the image has not been loaded yet, it will be loaded first.'''
-        self.load_image()
-        I = {}
-        I[0] = self.image[0][0,:,:,:]
-        for level in range(1,level+1):
-            I[level] = self.image[level][0,:,:,:]
-        return I
+        '''Get the intensity image for levels 0..level as a dict keyed by level. Root level has shape
+        (nfreq, ny, nx); adaptive levels have shape (nfreq, nblocks, block_res, block_res).'''
+        return self._get_component(0, level)
 
     def get_Q(self, level=0):
-        '''Get the Q Stokes parameter for a given level. If the image has not been loaded yet, it will be loaded first.'''
-        image = self.load_image()
-        if self.polarization:
-            I = {}
-            I[0] = self.image[0][1,:,:,:]
-            for level in range(1,level+1):
-                I[level] = self.image[level][1,:,:,:]
-            return I
-        else:
+        '''Get the Q Stokes parameter for levels 0..level.'''
+        if not self.polarization:
             raise RuntimeError('No polarization data in file.')
+        return self._get_component(1, level)
     
     def get_U(self, level=0):
-        '''Get the U Stokes parameter for a given level. If the image has not been loaded yet, it will be loaded first.'''
-        image = self.load_image()
-        if self.polarization:
-            I = {}
-            I[0] = self.image[0][2,:,:,:]
-            for level in range(1,level+1):
-                I[level] = self.image[level][2,:,:,:]
-            return I
-        else:
+        '''Get the U Stokes parameter for levels 0..level.'''
+        if not self.polarization:
             raise RuntimeError('No polarization data in file.')
+        return self._get_component(2, level)
     
     def get_V(self, level=0):
-        '''Get the V Stokes parameter for a given level. If the image has not been loaded yet, it will be loaded first.'''
-        image = self.load_image()
-        if self.polarization:
-            I = {}
-            I[0] = self.image[0][3,:,:,:]
-            for level in range(1,level+1):
-                I[level] = self.image[level][3,:,:,:]
-            return I
-        else:
+        '''Get the V Stokes parameter for levels 0..level.'''
+        if not self.polarization:
             raise RuntimeError('No polarization data in file.')
+        return self._get_component(3, level)
     
     def get_sigmaI(self,level=0):
-        image = self.load_image()
-        if self.error:
-            I = {}
-            I[0] = self.image[0][4,:,:,:]
-            for level in range(1,level+1):
-                I[level] = self.image[level][4,:,:,:]
-            return I
-        else:
-            I = {}
-            I[0] = np.zeros(np.array(self.get_I(level)[0]).shape)
-            return I
+        '''Get the Monte Carlo intensity error for levels 0..level (zeros where not available).'''
+        sigma = self._get_component(4, level)
+        return {l: np.nan_to_num(s, nan=0.0) for l, s in sigma.items()}
     
     def _get_band_image(self, image_name, level=0):
         '''Get a two-band intensity image (I_low or I_high) as a dict keyed by level,
@@ -181,24 +146,91 @@ class Image:
         return self._get_band_image('I_high', level)
 
     def get_Alternate_Image(self, image_name, level=0):
-        '''Get an alternate image (eg. optical depth)'''
+        '''Get an alternate image (eg. optical depth) at a single level.'''
         try:
-            alt_image = {}
-            # Always try to load the root image first
-            try:
-                alt_image[0] = self.file[image_name][:]
-            except KeyError:
-                alt_image[0] = self.file[f'{image_name}_0'][:]
-
-            if self.adaptive_num_levels > 0:
-                for l_idx in range(1, self.adaptive_num_levels + 1):
-                    key = f'adaptive_{image_name}_{l_idx}'
-                    alt_image[l_idx] = self.file[key][:]
-            
-            return alt_image[level]
+            self._check_level(level)
+            if level == 0:
+                try:
+                    return self.file[image_name][:]
+                except KeyError:
+                    return self.file[f'{image_name}_0'][:]
+            return self.file[f'adaptive_{image_name}_{level}'][:]
         except Exception as e:
             raise RuntimeError(f"{image_name} level {level} not found. Error: {e}")
-    
+
+    def _adaptive_masks(self, num_blocks_root_linear):
+        '''Return root block locations and, for each level, a boolean array that is True for blocks
+        not covered by refined blocks at the next level (Blacklight refines a block into 4 children).'''
+        block_locs = dict(self.block_locs)
+        num_root_blocks = num_blocks_root_linear ** 2
+        root_index = np.arange(num_root_blocks)
+        block_locs[0] = np.stack((root_index // num_blocks_root_linear,
+                                  root_index % num_blocks_root_linear), axis=1)
+        masks = {}
+        for l in range(0, self.adaptive_num_levels + 1):
+            masks[l] = np.ones(len(block_locs[l]), dtype=bool)
+        for l in range(1, self.adaptive_num_levels + 1):
+            refined = {(int(y) // 2, int(x) // 2) for y, x in block_locs[l]}
+            for block, (y, x) in enumerate(block_locs[l - 1]):
+                if (int(y), int(x)) in refined:
+                    masks[l - 1][block] = False
+        return masks
+
+    def _get_adaptive_flux(self):
+        '''Flux from an adaptively refined image, counting each sky region once at its finest level.'''
+        I = self.get_I(self.adaptive_num_levels)
+        sigma = self.get_sigmaI(self.adaptive_num_levels)
+        num_freq = len(self.frequencies)
+
+        # Disassemble the root image into blocks matching the adaptive block size
+        block_res = I[1].shape[-1]
+        root_res = I[0].shape[-1]
+        if root_res % block_res != 0:
+            raise RuntimeError(f'Root resolution {root_res} is not a multiple of block size {block_res}.')
+        num_blocks_root_linear = root_res // block_res
+
+        def to_blocks(root):
+            blocks = root.reshape(num_freq, num_blocks_root_linear, block_res,
+                                  num_blocks_root_linear, block_res)
+            blocks = np.swapaxes(blocks, 2, 3)
+            return blocks.reshape(num_freq, num_blocks_root_linear ** 2, block_res, block_res)
+
+        I = dict(I)
+        sigma = dict(sigma)
+        I[0] = to_blocks(I[0])
+        sigma[0] = to_blocks(sigma[0])
+
+        masks = self._adaptive_masks(num_blocks_root_linear)
+
+        # Angular width, matching the non-adaptive calculation
+        image_width = 2 * np.arctan(0.5 * self.width_rg / self.distance)
+        block_width_root = image_width / num_blocks_root_linear
+
+        flux = np.zeros(num_freq)
+        flux_var = np.zeros(num_freq)
+        nan_found = False
+        for l in range(0, self.adaptive_num_levels + 1):
+            block_area = (block_width_root / 2 ** l) ** 2
+            blocks = I[l][:, masks[l], :, :]
+            sig = sigma[l][:, masks[l], :, :]
+            if blocks.size == 0:
+                continue
+            finite = np.isfinite(blocks)
+            if not np.all(finite):
+                nan_found = True
+            # Per-block mean over finite pixels; blocks with no finite pixels contribute nothing
+            n_finite = np.sum(finite, axis=(2, 3))
+            block_sum = np.sum(np.where(finite, blocks, 0.0), axis=(2, 3))
+            block_mean = np.divide(block_sum, n_finite, out=np.zeros_like(block_sum), where=n_finite > 0)
+            flux += np.sum(block_mean, axis=1) * block_area
+            sig_sq_sum = np.sum(np.where(finite, sig, 0.0) ** 2, axis=(2, 3))
+            block_var = np.divide(sig_sq_sum, n_finite ** 2, out=np.zeros_like(sig_sq_sum), where=n_finite > 0)
+            flux_var += np.sum(block_var, axis=1) * block_area ** 2
+
+        if nan_found:
+            print('Warning: ignoring NaN')
+        return flux, np.sqrt(flux_var)
+
     def get_flux(self,Ilow=False,Ihigh=False):
         '''Calculate the spatially-averaged flux from the image.
         
@@ -208,119 +240,9 @@ class Image:
         - flux in erg/s/cm^2/Hz
         '''
         if self.adaptive_num_levels > 0:
-            raise UserWarning('The ability to get adaptive-resolution images flux is still being developed!')
-            # Preserve original state
-            original_image = self.image
-            original_block_locs = self.block_locs
-
-            # Load image without permanently mutating self
-            self.load_image()
-
-            try:
-                # Work on local copies instead of self.*
-                image_levels = [None] * len(self.image)
-                block_locs = [None] * len(self.block_locs)
-
-                # Copy loaded adaptive levels
-                for i in range(1, len(self.image)):
-                    image_levels[i] = self.image[i]
-
-                for i in range(1, len(self.block_locs)):
-                    block_locs[i] = self.block_locs[i]
-                root_image = self.get_I()[0]
-                # Disassemble root image into blocks
-                block_res = image_levels[1].shape[-1]
-                num_blocks_root_linear = root_image.shape[-1] // block_res
-
-                image_levels[0] = np.reshape(
-                    root_image,
-                    (-1,
-                    num_blocks_root_linear,
-                    block_res,
-                    num_blocks_root_linear,
-                    block_res)
-                )
-
-                image_levels[0] = np.swapaxes(image_levels[0], 2, 3)
-
-                image_levels[0] = np.reshape(
-                    image_levels[0],
-                    (-1,
-                    self.adaptive_num_blocks[0],
-                    block_res,
-                    block_res)
-                )
-
-                # Describe disassembled image locations
-                block_locs[0] = np.empty(
-                    (self.adaptive_num_blocks[0], 2),
-                    dtype=int
-                )
-
-                for block in range(self.adaptive_num_blocks[0]):
-                    block_locs[0][block, 1] = block % num_blocks_root_linear
-                    block_locs[0][block, 0] = block // num_blocks_root_linear
-
-                # Prepare flags indicating blocks to be counted
-                flags = {}
-                for l in range(self.adaptive_num_levels + 1):
-                    flags[l] = [True] * self.adaptive_num_blocks[l]
-
-                # Determine which blocks are masked by those at higher levels
-                for l in range(1, self.adaptive_num_levels + 1):
-                    for block_fine in range(self.adaptive_num_blocks[l]):
-                        x_loc_fine = block_locs[l][block_fine, 1]
-                        y_loc_fine = block_locs[l][block_fine, 0]
-
-                        x_loc_coarse = x_loc_fine // 2
-                        y_loc_coarse = y_loc_fine // 2
-
-                        for block_coarse in range(self.adaptive_num_blocks[l - 1]):
-                            x_loc_coarse_test = block_locs[l - 1][block_coarse, 1]
-                            y_loc_coarse_test = block_locs[l - 1][block_coarse, 0]
-
-                            if (
-                                x_loc_coarse == x_loc_coarse_test and
-                                y_loc_coarse == y_loc_coarse_test
-                            ):
-                                flags[l - 1][block_coarse] = False
-
-                # Prepare fluxes
-                if self.polarization:
-                    flux = np.zeros(4)
-                else:
-                    flux = np.zeros(1)
-
-                nan_found = False
-
-                # Calculate flux from non-masked blocks
-                block_width_root = self.width_rg / num_blocks_root_linear
-
-                for l in range(self.adaptive_num_levels + 1):
-                    block_width = block_width_root / (2 ** l)
-
-                    for block in range(self.adaptive_num_blocks[l]):
-                        if flags[l][block]:
-
-                            if np.any(np.isnan(image_levels[l][:, block, :, :])):
-                                nan_found = True
-
-                            flux += (
-                                np.nanmean(
-                                    image_levels[l][:, block, :, :],
-                                    axis=(1, 2)
-                                )
-                                * block_width ** 2
-                            )
-
-                if nan_found:
-                    print('Warning: ignoring NaN')
-                    print('')
-
-            finally:
-                # Restore original object state
-                self.image = original_image
-                self.block_locs = original_block_locs
+            if Ilow or Ihigh:
+                raise NotImplementedError('Blacklight does not write adaptive I_low/I_high images yet.')
+            return self._get_adaptive_flux()
 
         else:
             if(Ilow):
