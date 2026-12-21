@@ -48,6 +48,50 @@ def test_plot_image_with_real_image(example_image_path):
     assert ax.get_ylabel() != ''
 
 
+def _write_adaptive_npz(path, root_value=1.0, level_values=(2.0, 3.0)):
+    '''Synthetic 2-level adaptive Blacklight file: 4x4 root blocks of 4x4 pixels, root block
+    (row 1, col 2) refined to level 1, and that block's last child refined to level 2.'''
+    bs, nbl, nf = 4, 4, 2
+    locs1 = np.array([[2 + a, 4 + b] for a in (0, 1) for b in (0, 1)])
+    locs2 = np.array([[2 * locs1[3, 0] + a, 2 * locs1[3, 1] + b] for a in (0, 1) for b in (0, 1)])
+    np.savez(path, frequency=np.array([1e15, 2e15]), mass_msun=[10.0], width=[40.0],
+             distance=[1e8], adaptive_num_levels=[2], adaptive_num_blocks=[nbl * nbl, 4, 4],
+             adaptive_block_locs_1=locs1, adaptive_block_locs_2=locs2,
+             I_nu=np.full((nf, nbl * bs, nbl * bs), root_value),
+             adaptive_I_nu_1=np.full((nf, 4, bs, bs), level_values[0]),
+             adaptive_I_nu_2=np.full((nf, 4, bs, bs), level_values[1]))
+    return locs1, locs2
+
+
+@pytest.mark.parametrize('logc', [False, True])
+def test_plot_image_adaptive_blocks(tmp_path, logc):
+    path = tmp_path / 'adaptive.npz'
+    _, locs2 = _write_adaptive_npz(path)
+    img = Image(str(path))
+    fig, ax = plt.subplots()
+
+    im = plot_image(img, 'I', ax=ax, level=2, freq=1, axes='rg', logc=logc)
+    images = ax.get_images()
+    assert len(images) == 1 + 4 + 4
+
+    # Every block shares one color scale spanning all levels
+    for block_im in images:
+        assert block_im.get_cmap().name == 'inferno'
+        assert block_im.norm.vmin == pytest.approx(1.0)
+        assert block_im.norm.vmax == pytest.approx(3.0)
+
+    # Level-2 blocks: 16 blocks across a 40 rg image -> 2.5 rg each, from the bottom-left corner
+    for block_im, (row, col) in zip(images[5:], locs2):
+        x0, x1, y0, y1 = block_im.get_extent()
+        assert (x0, x1) == pytest.approx((-20 + 2.5 * col, -20 + 2.5 * (col + 1)))
+        assert (y0, y1) == pytest.approx((-20 + 2.5 * row, -20 + 2.5 * (row + 1)))
+        assert np.all(block_im.get_array() == 3.0)
+
+    assert ax.get_xlim() == pytest.approx((-20, 20))
+    assert im.get_array().shape == (16, 16)
+    plt.close(fig)
+
+
 test_fit_blackbody_recovers_temperature()
 test_fit_blackbody_recovers_temperature_from_real_image(example_image_path)
 test_plot_spectra_with_real_image(example_image_path)

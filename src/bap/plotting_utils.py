@@ -267,60 +267,68 @@ def plot_image(image,image_name,freq=0,ax=None,axes='rg',logc=False,cmin=None,cm
     elif image_name=='V':
         pic = image.get_V(level)
     else:
-        pic = {0: image.get_Alternate_Image(image_name, 0)}
-        if level > 0:
-            raise UserWarning('The ability to plot adaptive-resolution images is still being developed!')
-            for l in range(1, level + 1):
-                pic[l] = image.get_Alternate_Image(image_name, l)
+        pic = {l: image.get_Alternate_Image(image_name, l) for l in range(0, level + 1)}
 
-    zeroPic = np.array(pic[0], dtype=np.float64)
-    if zeroPic.ndim == 3:
-        zeroPic = zeroPic[freq, :, :]
+    # Select the requested frequency. Root images are (nfreq, ny, nx) or (ny, nx);
+    # adaptive levels are (nfreq, nblocks, block_res, block_res) or (nblocks, block_res, block_res).
+    pic = {l: np.asarray(p, dtype=np.float64) for l, p in pic.items()}
+    if pic[0].ndim == 3:
+        pic[0] = pic[0][freq, :, :]
+    for l in range(1, level + 1):
+        if pic[l].ndim == 4:
+            pic[l] = pic[l][freq, ...]
+    zeroPic = pic[0]
 
-    if level>0:
-        raise UserWarning('The ability to plot adaptive-resolution images is still being developed!')
-        zeroPic = image.get_I(0)
-        if(np.array(zeroPic[0]).ndim==3):
-            zeroPic = np.array(zeroPic[0],dtype=np.float64)[freq,:,:]
-            for l in range(1,level+1):
-                pic[l] = pic[l][freq,...]
-        num_blocks_root_linear = zeroPic.shape[-1] / pic[1].shape[-1]
+    if level > 0:
+        # Blacklight block locations are (row, column) in units of the level-l block width,
+        # counted from the bottom-left corner of the image.
+        block_res = pic[1].shape[-1]
+        if zeroPic.shape[-1] % block_res != 0:
+            raise RuntimeError(f'Root resolution {zeroPic.shape[-1]} is not a multiple of block size {block_res}.')
+        num_blocks_root_linear = zeroPic.shape[-1] // block_res
         block_width = (extent[1] - extent[0]) / num_blocks_root_linear
         extent_adaptive = {}
         for l in range(1, level + 1):
             block_width_level = block_width / 2 ** l
-            extent_adaptive[l] = np.empty((image.adaptive_num_blocks[l], 4))
-            for block in range(image.adaptive_num_blocks[l]):
-                x_loc = image.block_locs[l][block,1]
-                y_loc = image.block_locs[l][block,0]
-                extent_adaptive[l][block,0] = extent[0] + x_loc * block_width_level
-                extent_adaptive[l][block,1] = extent[0] + (x_loc + 1) * block_width_level
-                extent_adaptive[l][block,2] = extent[2] + y_loc * block_width_level
-                extent_adaptive[l][block,3] = extent[2] + (y_loc + 1) * block_width_level
-    
-        
+            y_loc = image.block_locs[l][:, 0]
+            x_loc = image.block_locs[l][:, 1]
+            extent_adaptive[l] = np.stack((extent[0] + x_loc * block_width_level,
+                                           extent[0] + (x_loc + 1) * block_width_level,
+                                           extent[2] + y_loc * block_width_level,
+                                           extent[2] + (y_loc + 1) * block_width_level), axis=1)
+
+        # All levels must share one color scale, otherwise each block is scaled independently
+        values = np.concatenate([pic[l].ravel() for l in range(0, level + 1)])
+        values = values[np.isfinite(values)]
+        if logc:
+            values = values[values > 0]
+        if cmin is None and values.size > 0:
+            cmin = np.min(values)
+        if cmax is None and values.size > 0:
+            cmax = np.max(values)
+
+    if logc:
+        norm = colors.LogNorm(vmin=cmin, vmax=cmax)
+    else:
+        norm = colors.Normalize(vmin=cmin, vmax=cmax)
+
     if ax is None:
         ax = plt.gca()
-    
-    if logc:
-        colorpic =ax.imshow(zeroPic,extent=extent,norm=colors.LogNorm(vmin=cmin,vmax=cmax),origin='lower',cmap=cmap)
-    else:
-        colorpic =ax.imshow(zeroPic,extent=extent,origin='lower',cmap=cmap,vmin=cmin,vmax=cmax)
 
-    # Plot adaptive image
+    # Nearest-neighbour interpolation keeps block edges sharp when overlaying adaptive levels
+    interpolation = 'nearest' if level > 0 else None
+    colorpic = ax.imshow(zeroPic, extent=extent, norm=norm, origin='lower', cmap=cmap,
+                         interpolation=interpolation)
+
+    # Overlay adaptive blocks, coarse to fine, so the finest data for each region ends up on top
     for l in range(1, level + 1):
-        raise UserWarning('The ability to plot adaptive-resolution images is still being developed!')
-        for block in range(image.adaptive_num_blocks[l]):
-            if logc:
-                print(np.argwhere(np.nonzero(pic[l][block,...])))
-                colorpic = ax.imshow(pic[l][block,...], aspect='equal',
-                    origin='lower', extent=extent_adaptive[l][block,:],norm=colors.LogNorm(vmin=cmin,vmax=cmax))
-            else:
-                #print(extent_adaptive[l][block,:])
-                colorpic = ax.imshow(pic[l][block,...], aspect='equal',
-                    origin='lower', extent=extent_adaptive[l][block,:])
+        for block in range(pic[l].shape[0]):
+            ax.imshow(pic[l][block, ...], extent=extent_adaptive[l][block, :], norm=norm,
+                      origin='lower', cmap=cmap, aspect='equal', interpolation=interpolation)
+    if level > 0:
+        ax.set_xlim(extent[0], extent[1])
+        ax.set_ylim(extent[2], extent[3])
 
-        
     ax.set_xlabel(x_label)
     ax.set_ylabel(y_label)
 
