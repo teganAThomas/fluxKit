@@ -211,7 +211,61 @@ def plot_manytimes_spectra(outfiles, outputFig, plot_blackbody=False, temperatur
     plt.xscale('log')
     plt.savefig(outputFig)
 
-def plot_image(image,image_name,freq=0,ax=None,axes='rg',logc=False,cmin=None,cmax=None,level=0,title=None,cmap='inferno'):
+ADAPTIVE_BOUND_COLORS = ['cyan', 'lime', 'magenta', 'white', 'deepskyblue', 'yellow']
+
+def _adaptive_block_res(image):
+    '''Pixel width of an adaptive block, read from the shape of a level-1 adaptive image.'''
+    skip = ('adaptive_block_locs', 'adaptive_positions', 'adaptive_directions')
+    for key in image.file.files:
+        if key.startswith('adaptive_') and key.endswith('_1') and not key.startswith(skip):
+            shape = image.file[key].shape
+            if len(shape) >= 3:
+                return shape[-1]
+    raise RuntimeError('Could not determine the adaptive block size from the file.')
+
+def plot_adaptive_bounds(image, ax, extent, num_blocks_root_linear, linewidth=1.0):
+    '''Outline the region covered by each adaptive level (1..adaptive_num_levels) on ax.
+    Only the outer edge of each level's refined region is drawn, not every block, with one color
+    per level. Each outline is labelled "level l" so ax.legend() can identify them.'''
+    from matplotlib.collections import LineCollection
+    lines = []
+    for l in range(1, image.adaptive_num_levels + 1):
+        locs = np.asarray(image.block_locs[l], dtype=int)
+        if locs.size == 0:
+            continue
+        n = num_blocks_root_linear * 2 ** l
+        w = (extent[1] - extent[0]) / n
+        # Occupancy grid at level-l block resolution, padded so edges at the image border count
+        occ = np.zeros((n + 2, n + 2), dtype=bool)
+        occ[locs[:, 0] + 1, locs[:, 1] + 1] = True
+        inner = occ[1:-1, 1:-1]
+        segments = []
+        # A cell edge lies on the boundary where the neighbour across it is not refined
+        for (dr, dc) in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            neighbour = occ[1 + dr:n + 1 + dr, 1 + dc:n + 1 + dc]
+            rows, cols = np.nonzero(inner & ~neighbour)
+            x0 = extent[0] + cols * w
+            y0 = extent[2] + rows * w
+            if dr == -1:    # bottom edge
+                seg = [((a, b), (a + w, b)) for a, b in zip(x0, y0)]
+            elif dr == 1:   # top edge
+                seg = [((a, b + w), (a + w, b + w)) for a, b in zip(x0, y0)]
+            elif dc == -1:  # left edge
+                seg = [((a, b), (a, b + w)) for a, b in zip(x0, y0)]
+            else:           # right edge
+                seg = [((a + w, b), (a + w, b + w)) for a, b in zip(x0, y0)]
+            segments.extend(seg)
+        color = ADAPTIVE_BOUND_COLORS[(l - 1) % len(ADAPTIVE_BOUND_COLORS)]
+        lc = LineCollection(segments, colors=color, linewidths=linewidth, label=f'level {l}')
+        ax.add_collection(lc)
+        lines.append(lc)
+    return lines
+
+def plot_image(image,image_name,freq=0,ax=None,axes='rg',logc=False,cmin=None,cmax=None,level=0,title=None,cmap='inferno',adaptiveBounds=False):
+    '''Plot an image, optionally overlaying adaptive refinement levels 1..level.
+
+    adaptiveBounds: if True, outline the region covered by each adaptive level (all levels in the
+    file, regardless of `level`), one color per level.'''
     if axes == 'rg' or (axes is None and image.mass_msun is None):
         half_width = 0.5 * image.width_rg
         scale_exponent = int('{0:24.16e}'.format(half_width).split('e')[1])
@@ -325,7 +379,16 @@ def plot_image(image,image_name,freq=0,ax=None,axes='rg',logc=False,cmin=None,cm
         for block in range(pic[l].shape[0]):
             ax.imshow(pic[l][block, ...], extent=extent_adaptive[l][block, :], norm=norm,
                       origin='lower', cmap=cmap, aspect='equal', interpolation=interpolation)
-    if level > 0:
+
+    if adaptiveBounds and image.adaptive_num_levels > 0:
+        if level == 0:
+            block_res = _adaptive_block_res(image)
+            if zeroPic.shape[-1] % block_res != 0:
+                raise RuntimeError(f'Root resolution {zeroPic.shape[-1]} is not a multiple of block size {block_res}.')
+            num_blocks_root_linear = zeroPic.shape[-1] // block_res
+        plot_adaptive_bounds(image, ax, extent, num_blocks_root_linear)
+
+    if level > 0 or adaptiveBounds:
         ax.set_xlim(extent[0], extent[1])
         ax.set_ylim(extent[2], extent[3])
 

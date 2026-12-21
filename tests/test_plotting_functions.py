@@ -92,6 +92,29 @@ def test_plot_image_adaptive_blocks(tmp_path, logc):
     plt.close(fig)
 
 
+@pytest.mark.parametrize('level', [0, 1, 2])
+def test_plot_image_adaptive_bounds(tmp_path, level):
+    path = tmp_path / 'adaptive.npz'
+    _write_adaptive_npz(path)
+    img = Image(str(path))
+    fig, ax = plt.subplots()
+    plot_image(img, 'I', ax=ax, level=level, adaptiveBounds=True)
+
+    # Outlines are drawn for every level in the file, whichever level is plotted.
+    # Level 1 covers root block (row 1, col 2): x in [0, 10], y in [-10, 0];
+    # level 2 covers that block's top-right quarter: x in [5, 10], y in [-5, 0].
+    expected = {'level 1': ((0, 10, -10, 0), 40.0), 'level 2': ((5, 10, -5, 0), 20.0)}
+    collections = {c.get_label(): c for c in ax.collections}
+    assert set(collections) == set(expected)
+    for label, (bbox, perimeter) in expected.items():
+        segs = np.array(collections[label].get_segments())
+        assert (segs[..., 0].min(), segs[..., 0].max(), segs[..., 1].min(), segs[..., 1].max()) == pytest.approx(bbox)
+        # Only the outer edge is drawn: interior edges between neighbouring blocks are skipped
+        assert np.sum(np.linalg.norm(segs[:, 1] - segs[:, 0], axis=1)) == pytest.approx(perimeter)
+    assert ax.get_xlim() == pytest.approx((-20, 20))
+    plt.close(fig)
+
+
 test_fit_blackbody_recovers_temperature()
 test_fit_blackbody_recovers_temperature_from_real_image(example_image_path)
 test_plot_spectra_with_real_image(example_image_path)
